@@ -368,6 +368,7 @@ function renderHome(app) {
         <h2 style="margin-top:6px">${esc(day.name)}</h2>
         <div class="small muted">${esc(day.block)} · ${day.exercises.length} упражнений</div>
         <button class="btn primary block" style="margin-top:14px" onclick="startWorkout()">Начать тренировку</button>
+        <button class="btn block" style="margin-top:8px; font-size:15px; padding:12px" onclick="openPickWorkout()">${icon("swap",16)} Выбрать другую тренировку</button>
       </div>
     `}
 
@@ -427,11 +428,22 @@ function sessionVolume(session) {
 }
 
 // ====== START / CANCEL WORKOUT ======
-function startWorkout() {
-  const day = PROGRAM[state.nextDayIndex];
+// kind: "program" (index into PROGRAM) or "extra" (index into EXTRA_WORKOUTS).
+// No args = next program day.
+function startWorkout(kind = "program", idx = state.nextDayIndex) {
+  const isExtra = kind === "extra";
+  const day = isExtra ? EXTRA_WORKOUTS[idx] : PROGRAM[idx];
+  if (!day) return;
+  closeModal();
+  if (currentSession() && !currentSession().completed) {
+    toast("Сначала заверши или отмени текущую тренировку");
+    location.hash = "home";
+    return;
+  }
   const session = {
     id: uid(),
-    dayIndex: state.nextDayIndex,
+    dayIndex: isExtra ? null : idx,
+    extraId: isExtra ? day.id : null,
     dayName: day.name,
     block: day.block,
     startedAt: new Date().toISOString(),
@@ -450,6 +462,31 @@ function startWorkout() {
   save();
   location.hash = "workout";
   requestWakeLock();
+}
+function openPickWorkout() {
+  const item = (kind, i, d, highlight) => `
+    <div class="list-item" onclick="startWorkout('${kind}', ${i})">
+      <div>
+        <div class="title">${esc(d.name)}${highlight ? ' <span class="pill" style="margin-left:6px">по плану</span>' : ""}</div>
+        <div class="sub">${esc(d.block)} · ${d.exercises.length} упражнений</div>
+      </div>
+      <div class="right">${icon("play",20)}</div>
+    </div>`;
+  const next = state.nextDayIndex;
+  const bg = $("#modalBg");
+  bg.innerHTML = `
+    <div class="modal">
+      <div class="handle"></div>
+      <h2>Какая сегодня тренировка?</h2>
+      <h3 style="margin-top:4px">Отдельные</h3>
+      ${EXTRA_WORKOUTS.map((d, i) => item("extra", i, d)).join("")}
+      <h3>По программе</h3>
+      ${item("program", next, PROGRAM[next], true)}
+      ${PROGRAM.map((d, i) => i === next ? "" : item("program", i, d)).join("")}
+      <button class="btn ghost block" style="margin-top:12px" onclick="closeModal()">Отмена</button>
+    </div>
+  `;
+  bg.classList.add("open");
 }
 function cancelActive() {
   if (!confirm("Отменить текущую тренировку? Данные будут удалены.")) return;
@@ -863,7 +900,8 @@ function finishWorkout() {
   s.completedAt = new Date().toISOString();
   s.exercises.forEach(e => delete e._open);
   state.activeSessionId = null;
-  state.nextDayIndex = (s.dayIndex + 1) % PROGRAM.length;
+  // Only program days advance the rotation; extra workouts (фулбади, спина…) don't.
+  if (typeof s.dayIndex === "number") state.nextDayIndex = (s.dayIndex + 1) % PROGRAM.length;
   save();
   stopRest();
   releaseWakeLock();
@@ -1275,6 +1313,21 @@ function renderProgram(app) {
         <button class="btn sm ghost" style="margin-top:10px" onclick="jumpToDay(${i})">Установить как следующую</button>
       </div>
     `).join("")}
+    <h3>Отдельные тренировки</h3>
+    <div class="small muted" style="margin-bottom:10px">Не сдвигают круг программы — выбираются через «Выбрать другую тренировку» на главной.</div>
+    ${EXTRA_WORKOUTS.map((d, i) => `
+      <div class="card">
+        <div style="font-weight:700">${esc(d.name)}</div>
+        <div class="small muted" style="margin-bottom:8px">${esc(d.block)}</div>
+        ${d.exercises.map((e, k) => `
+          <div class="small" style="padding:4px 0">
+            <span class="muted">${k+1}.</span> ${esc(e.name)}
+            <span class="muted">— ${esc(e.scheme)}</span>
+          </div>
+        `).join("")}
+        <button class="btn sm ghost" style="margin-top:10px" onclick="startWorkout('extra', ${i})">${icon("play",14)} Начать</button>
+      </div>
+    `).join("")}
     <h3>Данные</h3>
     <button class="btn sm" onclick="exportData()">Экспорт JSON</button>
     <button class="btn sm" onclick="importData()" style="margin-left:8px">Импорт</button>
@@ -1324,7 +1377,7 @@ function fireConfetti() {
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
   canvas.width = innerWidth; canvas.height = innerHeight;
-  const colors = ["#ec4899","#f472b6","#f9a8d4","#a855f7","#ffffff"];
+  const colors = ["#a78bfa","#c4b5fd","#ddd6fe","#e4e4e7","#ffffff"];
   const pieces = Array.from({length: 140}, () => ({
     x: innerWidth/2, y: innerHeight*0.35,
     vx: (Math.random()-0.5)*12, vy: Math.random()*-12 - 4,
@@ -1357,7 +1410,7 @@ function fireConfetti() {
 
 // ====== EXPOSE ======
 Object.assign(window, {
-  startWorkout, cancelActive, toggleExercise, updateSet, logSet, unlogSet,
+  startWorkout, openPickWorkout, cancelActive, toggleExercise, updateSet, logSet, unlogSet,
   toggleSetType, toggleExerciseDone, finishWorkout, addRest, skipRest,
   maybeAutoLog, addDropsetSet, addDrop, updateDrop, removeDrop, updateCardio,
   updateNotes, openReplaceModal, filterReplace, doReplace,
@@ -1383,7 +1436,7 @@ function toggleTheme() {
   if (light) document.documentElement.dataset.theme = "light";
   else delete document.documentElement.dataset.theme;
   try { localStorage.setItem("gymtracker.pink.theme", light ? "light" : "dark"); } catch (e) {}
-  const c = light ? "#fff5f9" : "#0c090d";
+  const c = light ? "#f6f6f8" : "#101012";
   document.querySelectorAll('meta[name="theme-color"]').forEach(m => m.setAttribute("content", c));
   route();
 }

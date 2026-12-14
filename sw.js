@@ -1,4 +1,4 @@
-const CACHE = "gymtracker-pink-v2";
+const CACHE = "gymtracker-pink-v8";
 const ASSETS = [
   "./",
   "./index.html",
